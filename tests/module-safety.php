@@ -38,7 +38,7 @@ foreach(range(1,8) as $room) {
 $m->p['ZoneConfiguration']=json_encode($zones);$m->a['Templates']=json_encode($templates);
 $m->ApplyChanges();check($m->a['Active']===true,'Healthy restart must retain activation');
 $m->a['Active']=false;$m->ApplyChanges();check($m->a['Active']===false,'Restart must preserve explicit pause');
-$m->a['Active']=true;$m->a['TestMode']=true;$m->ApplyChanges();check($m->a['Active']===false,'Test mode must remain inactive');
+$m->a['Active']=true;$m->a['TestMode']=true;$m->ApplyChanges();check($m->a['Active']===true,'Configuration changes preserve the saved running choice; test guard blocks writes');
 try {invoke($m,'Transfer',1,'winter');throw new Exception('Write escaped test mode');}
 catch(Exception $e) {check(str_contains($e->getMessage(),'Testmodus'),'Test guard must precede all RPC');}
 $m->a['TestMode']=false;
@@ -58,5 +58,7 @@ $learned=invoke($m,'RuntimePlan',1,'autumn');
 check($learned['plan'][0][0][1]===17.0&&$learned['plan'][0][1][1]===20.5,'Real runtime applies bounded learning');
 $m->a['Mode']='autumn';check(invoke($m,'RuntimePlan',1,'autumn')['plan'][0][1][1]===21.0,'Manual season never applies learning');
 $m->a['Active']=true;invoke($m,'Fail',new Exception('readback failed'));
-check($m->a['Active']===false,'An uncertain operation must stop automatic retries');
+check($m->a['Active']===true,'A failed operation must preserve running choice');
+$m->a['Active']=false;invoke($m,'Fail',new Exception('readback failed'));
+check($m->a['Active']===false,'Error handling must preserve a personal pause');
 echo "OK: module restart, pause, test write guard, seasonal away and learning integration.\n";

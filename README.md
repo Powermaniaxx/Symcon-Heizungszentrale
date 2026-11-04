@@ -67,7 +67,7 @@ Beispielstruktur mit Platzhaltern – vor Verwendung alle IDs ersetzen:
 
 ## Betrieb
 
-Fünf Vorlagen je Raum: Frühjahr, Sommer, Herbst, Winter und Abwesenheit. Im Gerät werden Platz 2 für Normal und Platz 3 für Abwesenheit genutzt; Platz 1 bleibt unberührt. Lesen und Bearbeiten von Vorlagen sendet keine Heizbefehle. Echte Übertragungen benötigen den vorbereiteten Echtbetrieb. Beim Übertragen werden Gerätepläne gesichert und zurückgelesen. Bei Kommunikationsfehlern pausiert die Steuerung ohne automatische Wiederholung des unklaren Schreibvorgangs.
+Fünf Vorlagen je Raum: Frühjahr, Sommer, Herbst, Winter und Abwesenheit. Im Gerät werden Platz 2 für Normal und Platz 3 für Abwesenheit genutzt; Platz 1 bleibt unberührt. Lesen und Bearbeiten von Vorlagen sendet keine Heizbefehle. Echte Übertragungen benötigen den vorbereiteten Echtbetrieb. Beim Übertragen werden Gerätepläne gesichert und zurückgelesen. Bei Kommunikationsfehlern bleibt die Steuerung aktiv. Betroffene Räume werden im nächsten Minutentakt erneut geprüft, andere Räume weiter bearbeitet. Vor einer erneuten Planübertragung wird der Geräteplan gelesen; bereits passende Pläne werden nicht erneut geschrieben. Eine persönliche Pause bleibt auch nach Neustarts erhalten.
 
 Im Automatikmodus wählt die Jahreszeit die Grundsaison. In Frühjahr/Herbst können ausreichend vollständige Messreihen auf Winter (72-Stunden-Mittel unter 12 °C) oder Sommer (120-Stunden-Mittel über 15 °C) umschalten. Rückschaltschwellen von 13 beziehungsweise 14 °C sorgen für Hysterese.
 
@@ -95,3 +95,11 @@ Sicherungen werden lokal im Symcon-Skriptverzeichnis unter `Heizungszentrale-Sic
 - **Absenkungen · Verlauf** zeigt Berliner Datum/Uhrzeit, Raum, Grund, vorherigen und neuen Sollwert. „Plan bestätigt“ folgt erst nach bestätigter Planübertragung und aktivem Geräteprofil; das beweist noch keine Temperaturänderung. „Sollwert beobachtet“ bezeichnet eine frische gesunkene Symcon-Sollwertrückmeldung, die zum aktuellen Laufzeitplan passt, keine Raumtemperaturmessung und keinen lückenlosen Gerätenachweis. Unbekannte Vorwerte werden ausdrücklich benannt. Simulationen erzeugen keine Bestätigungen. Die letzten 200 Ereignisse werden dauerhaft gespeichert; es gibt keinen rückwirkenden Verlauf. Raumkarten zeigen weiterhin aktuelle Zielwerte und nächste Umschaltzeiten.
 
 Validierung: PHP-Syntax und Tests für Wetter, Lernen, Kaltstart-Vorheizen, Saisonübernahme, Konflikte, Herbst-Ausnahmen, Neustart und Verlauf mit simulierten Symcon-Schnittstellen. Keine reale Symcon-Instanz oder CCU angesprochen. Rollback auf den gesicherten vorherigen Code setzt bereits gespeicherte Vorlagen und Gerätepläne nicht automatisch zurück; dafür die lokalen Sicherungen verwenden.
+
+## Version 1.10.1 · Build 21
+
+Eine einmal gestartete Regelung bleibt bei Gerätefehlern und unterbrochenen Prüfläufen aktiv. Fehler eines Raums blockieren die anderen Räume nicht. Der Status nennt die betroffenen Räume; der nächste Minutentakt prüft erneut. Gerätepläne werden weiterhin vor einer Änderung gelesen und danach bestätigt. Ein Fehler setzt keine erfolgreiche Übertragung voraus.
+
+Persönliches Pausieren bleibt auch nach Kernelstart und Konfigurationsänderungen erhalten. Neustarts ändern die gewählte Betriebsart nicht mehr. Testmodus sperrt weiterhin Gerätebefehle; die ausdrückliche Umschaltung des Testmodus pausiert weiterhin die Steuerung. Unvollständige Konfiguration oder ein Konflikt mit einer fremden Steuerung kann Gerätebefehle blockieren, ohne den gespeicherten Aktivzustand zu löschen. Eine bisher bereits inaktive Instanz muss einmal mit „Automatik starten“ gestartet werden; ein Update kann die frühere Ursache einer Pause nicht unterscheiden.
+
+Lokal mit simulierten Symcon-Schnittstellen geprüft; kein Test an realen Heizgeräten. Historische Versionsbeschreibungen oben beschreiben das frühere Verhalten.

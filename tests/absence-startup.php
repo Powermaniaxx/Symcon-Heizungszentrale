@@ -15,23 +15,10 @@ check(invoke($m,'RuntimePlan',2,'away')['plan'][0]===[[0,14.0]],'Bedroom runtime
 $m->a['Mode']='winter';$m->a['Active']=true;
 $m->MessageSink(time(),1,IPS_KERNELSTARTED,[]);check($m->a['Mode']==='winter','Ignore other senders');
 $m->MessageSink(time(),0,IPS_KERNELSTARTED,[]);
-check($m->a['Mode']==='auto'&&!$m->a['Active']&&$m->a['StartupPending'],'Startup selects auto and defers activation');
-check($m->a['LastManualMode']==='winter','Remember manual choice');
-$m->a['TestMode']=true;invoke($m,'ResumeAfterStartup');
-check(!$m->a['Active']&&!$m->a['StartupPending'],'Test restart sends nothing');
-$m->a['TestMode']=false;$m->MessageSink(time(),0,IPS_KERNELSTARTED,[]);invoke($m,'ResumeAfterStartup');
-check(!$m->a['Active']&&!$m->a['StartupPending'],'Never auto-migrate a new installation');
-// Exercise deferred reactivation with a fake device boundary; no network.
-class StartupHarness extends IPSModuleStrict {
-    use AbsenceHistory;
-    public int $activations=0;
-    private function State(): array {return ['migrationBackup'=>'prior-activation.json'];}
-    private function Activate(): void {$this->activations++;throw new Exception('device unavailable');}
-    public function resume(): void {$this->ResumeAfterStartup();}
-}
-$h=new StartupHarness();$h->MessageSink(time(),0,IPS_KERNELSTARTED,[]);
-try {$h->resume();} catch(Exception $e) {check($e->getMessage()==='device unavailable','Expected simulated error');}
-$h->resume();check($h->activations===1&&!$h->a['StartupPending'],'Failed startup is not retried repeatedly');
+check($m->a['Mode']==='winter'&&$m->a['Active']&&$m->a['StartupPending'],'Kernel restart preserves selected mode and running choice');
+invoke($m,'ResumeAfterStartup');check($m->a['Active']&&!$m->a['StartupPending'],'Resume requires no full activation');
+$m->a['Active']=false;$m->MessageSink(time(),0,IPS_KERNELSTARTED,[]);invoke($m,'ResumeAfterStartup');
+check(!$m->a['Active']&&!$m->a['StartupPending'],'Personal pause survives kernel restart');
 $m->a['State']='{}';$GLOBALS['values'][12]=21.0;
 $runtime=['target'=>18.0,'reason'=>'Herbst-Abwesenheit'];
 invoke($m,'RecordControlHistory',1,'away',$runtime,true);

@@ -18,27 +18,17 @@ trait AbsenceHistory
     public function MessageSink(int $TimeStamp,int $SenderID,int $Message,array $Data): void
     {
         if ($SenderID!==0||$Message!==IPS_KERNELSTARTED) return;
-        if ($this->ReadAttributeString('Mode')!=='auto') $this->WriteAttributeString('LastManualMode',$this->ReadAttributeString('Mode'));
-        $this->WriteAttributeString('Mode','auto');
-        $this->WriteAttributeBoolean('Active',false);
-        $this->WriteAttributeBoolean('StartupPending',true);
-        $this->WriteAttributeString('Status','Neustart: Automatik gewählt. Geräteprüfung beim nächsten Steuerungslauf.');
+        // Persist both the running choice and mode through kernel restarts.
+        // A personal pause must never be undone by a restart.
+        $this->WriteAttributeBoolean('StartupPending',$this->ReadAttributeBoolean('Active'));
     }
 
     private function ResumeAfterStartup(): void
     {
         if (!$this->ReadAttributeBoolean('StartupPending')) return;
-        // Consume before any RPC: a failed check must not loop automatically.
         $this->WriteAttributeBoolean('StartupPending',false);
-        if ($this->ReadAttributeBoolean('TestMode')) {
-            $this->WriteAttributeString('Status','Neustart: Automatik im Testmodus. Keine Gerätebefehle.');
-            return;
-        }
-        if (empty($this->State()['migrationBackup'])) {
-            $this->WriteAttributeString('Status','Neustart: Automatik gewählt. Ersteinrichtung muss einmal aktiviert werden.');
-            return;
-        }
-        $this->Activate();
+        // Refresh subsequently runs Control only if still active. No new migration,
+        // full-inventory activation, or automatic restart of a personal pause.
     }
 
     private function RecordControlHistory(int $room,string $season,array $runtime,bool $changed): void

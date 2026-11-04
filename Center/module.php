@@ -53,10 +53,10 @@ class SVHeatingCenter extends IPSModuleStrict
         parent::ApplyChanges();
         $this->RegisterMessage(0,IPS_KERNELSTARTED);
         if ($this->ReadAttributeString('Mode')!=='auto') $this->WriteAttributeString('LastManualMode',$this->ReadAttributeString('Mode'));
-        if ($this->ReadAttributeBoolean('TestMode')) $this->WriteAttributeBoolean('Active',false);
+        // Active is the saved user choice, not the result of a device request.
         $this->SetVisualizationType(defined('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN')?constant('INSTANCE_VISUALIZATION_TYPE_HTML_FULLSCREEN'):1);
         $this->SetTimerInterval('Refresh',60000);
-        try {if(!$this->Configured()) {$this->WriteAttributeBoolean('Active',false);$this->WriteAttributeString('Status','Bitte CCU und Raumzuordnungen konfigurieren.');$this->SetStatus(104);return;} $this->SeedExisting(); $this->SetStatus(102);}
+        try {if(!$this->Configured()) {$this->WriteAttributeString('Status','Bitte CCU und Raumzuordnungen konfigurieren.');$this->SetStatus(104);return;} $this->SeedExisting(); $this->SetStatus(102);}
         catch (Throwable $e) {$this->WriteAttributeString('Status',get_class($e).': '.$e->getMessage().' ['.basename($e->getFile()).':'.$e->getLine().']'); $this->SetStatus(202);}
     }
 
@@ -70,7 +70,7 @@ class SVHeatingCenter extends IPSModuleStrict
         $decision=$this->Decision();$state=$this->State();
         $active=$this->ReadAttributeBoolean('Active');$testing=$this->ReadAttributeBoolean('TestMode');
         $season=$active&&!$testing?($state['currentSeason']??$decision['season']):$decision['season'];
-        return json_encode(['version'=>'1.10.0','status'=>$this->ReadAttributeString('Status'),
+        return json_encode(['version'=>'1.10.1','status'=>$this->ReadAttributeString('Status'),
             'control'=>['mode'=>$this->ReadAttributeString('Mode'),'active'=>$active,'testMode'=>$testing,
                 'season'=>$season,'seasonLabel'=>self::SEASONS[$season],
                 'manualSeason'=>$this->ReadAttributeString('LastManualMode'),'reason'=>$decision['reason']],
@@ -198,9 +198,7 @@ class SVHeatingCenter extends IPSModuleStrict
             if($requestId!==null) $this->WriteAttributeString('LastActionReply',json_encode(['requestId'=>$requestId,'action'=>$p['action']??'','success'=>true,'at'=>time()],JSON_THROW_ON_ERROR));
             $view=$this->View();$view['requestId']=$requestId;$this->SendView($view);
         } catch (Throwable $e) {
-            // These actions only save templates. A stale editor must not pause heating.
-            if (!in_array($p['action']??'', ['adoptAutomation','adoptTarget'],true)
-                &&$this->ReadAttributeBoolean('Active')) $this->WriteAttributeBoolean('Active',false);
+            // An invalid action or a device error never changes the saved running choice.
             $this->WriteAttributeString('Status','Fehler: '.$e->getMessage());
             if($requestId!==null) $this->WriteAttributeString('LastActionReply',json_encode(['requestId'=>$requestId,'action'=>$p['action']??'','success'=>false,'error'=>$e->getMessage(),'at'=>time()],JSON_THROW_ON_ERROR));
             $state=$this->State();
@@ -696,16 +694,17 @@ class SVHeatingCenter extends IPSModuleStrict
     {
         if ($this->ReadAttributeBoolean('TestMode')) {$this->Simulate(); return;}
         $this->UpdateSeasonGate();
-        // Unmittelbar vor Schreibbefehlen
-        // wird es gesperrt und erst nach erfolgreichem Lauf wieder freigegeben.
+        // Keep the running choice across failed or interrupted device operations.
         $decision=$this->Decision(); $season=$decision['season']; $slot=$season==='away'?3:2;
         // Externe Änderungen des bisherigen Zentralprofils nicht übersteuern.
         $state=$this->State();
         if (isset($state['managedProfile'])&&IPS_VariableExists($this->ReadPropertyInteger('CentralProfileVariable'))&&(int)GetValue($this->ReadPropertyInteger('CentralProfileVariable'))!==$state['managedProfile']) {
-            throw new Exception('Das bisherige zentrale Heizungsprofil wurde extern verändert. Automatik pausiert.');
+            throw new Exception('Das bisherige zentrale Heizungsprofil wurde extern verändert. Regelung bleibt aktiv; Konflikt vor weiteren Gerätebefehlen klären.');
         }
         $templates=$this->Templates();
+        $roomErrors=[];
         foreach($this->Zones() as $room=>$zone) {
+            try {
             $plan=$this->Plan($templates,$room,$season);
             if (!$plan) throw new Exception('Vorlage fehlt: '.$zone[0].' · '.self::SEASONS[$season]);
             $this->ObserveLearning($room,$season);
@@ -713,9 +712,6 @@ class SVHeatingCenter extends IPSModuleStrict
             $changed=false;
             $state=$this->State();
             if (($state['sent'][$room][$slot]['hash']??'')!==$this->Hash($plan)) {
-                // Persist the stop before the first write. A killed PHP process must
-                // never resume an uncertain device transaction on its own.
-                $this->WriteAttributeBoolean('Active',false);
                 $this->Transfer($room,$season,null,$plan);
                 $changed=true;
             }
@@ -724,30 +720,34 @@ class SVHeatingCenter extends IPSModuleStrict
             if (empty($state['modeInitialized'][$room])) {
                 $valuesDescription=hpRpc('getParamsetDescription',[$address,'VALUES']);
                 if (isset($valuesDescription['SET_POINT_MODE'])&&(int)hpRpc('getValue',[$address,'SET_POINT_MODE'])!==0) {
-                    $this->WriteAttributeBoolean('Active',false);
                     hpRpc('setValue',[$address,'SET_POINT_MODE',0]);
                     if ((int)hpRpc('getValue',[$address,'SET_POINT_MODE'])!==0) throw new Exception('Automatikmodus wurde nicht bestätigt.');
                 }
                 $state['modeInitialized'][$room]=true; $this->StoreState($state);
             }
             if ((int)hpRpc('getValue',[$address,'ACTIVE_PROFILE'])!==$slot) {
-                $this->WriteAttributeBoolean('Active',false);
                 hpRpc('setValue',[$address,'ACTIVE_PROFILE',$slot]);
                 if ((int)hpRpc('getValue',[$address,'ACTIVE_PROFILE'])!==$slot) throw new Exception('Aktives Geräteprofil wurde nicht bestätigt.');
                 $changed=true;
             }
             $this->RecordControlHistory($room,$season,$runtime,$changed);
+            } catch (Throwable $e) {
+                // Other rooms continue. Transfer reads the current device plan before
+                // a retry and confirms it afterwards; failed writes are never marked sent.
+                $roomErrors[$room]=$zone[0].': '.$e->getMessage();
+            }
         }
         $state=$this->State();
         if ($season!=='away') $state['lastSeason']=$season;
         if ($this->ReadAttributeString('Mode')==='auto'&&$season!=='away') $state['autoSeason']=$season;
         $state['currentSeason']=$season;
+        $state['controlErrors']=$roomErrors;
         // Bestehende Anzeige als Status weiterführen, ohne RequestAction/Verteiler.
         $legacy=$season==='away'?3:($season==='summer'?1:2);
         if (IPS_VariableExists($this->ReadPropertyInteger('CentralProfileVariable'))&&(int)GetValue($this->ReadPropertyInteger('CentralProfileVariable'))!==$legacy) SetValue($this->ReadPropertyInteger('CentralProfileVariable'),$legacy);
         $state['managedProfile']=$legacy; $this->StoreState($state);
-        $this->WriteAttributeBoolean('Active',true);
-        $this->WriteAttributeString('Status',self::SEASONS[$season].' · '.$decision['reason']);
+        $this->WriteAttributeString('Status',self::SEASONS[$season].' · '.$decision['reason']
+            .($roomErrors?' · Regelung aktiv; erneute Prüfung im nächsten Minutentakt: '.implode(' | ',$roomErrors):''));
     }
 
     private function Simulate(?int $onlyRoom=null,?string $chosenSeason=null): void
@@ -868,9 +868,9 @@ class SVHeatingCenter extends IPSModuleStrict
 
     private function Fail(Throwable $e): void
     {
-        $this->WriteAttributeBoolean('Active',false);
-        $this->WriteAttributeString('Status','Automatik pausiert: '.$e->getMessage().'. Letzte Gerätepläne laufen weiter; keine automatische Wiederholung.');
-        IPS_LogMessage('Heizungszentrale',$e->getMessage());
+        $this->WriteAttributeString('Status','Prüflauf fehlgeschlagen: '.$e->getMessage()
+            .($this->ReadAttributeBoolean('Active')?' Regelung bleibt aktiv und prüft im nächsten Minutentakt erneut.':' Regelung bleibt wie gewählt pausiert.'));
+        // Routine failures stay visible in Status without a repeating log message.
     }
 
     private function View(): array
