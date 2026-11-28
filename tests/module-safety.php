@@ -18,7 +18,7 @@ class IPSModuleStrict {
 }
 function IPS_VariableExists($id) {return isset($GLOBALS['values'][$id]);}
 function GetValue($id) {return $GLOBALS['values'][$id];}
-function IPS_GetVariable($id) {return ['VariableUpdated'=>time()];}
+function IPS_GetVariable($id) {return ['VariableUpdated'=>$GLOBALS['updated'][$id]??time()];}
 function IPS_LogMessage($source,$message) {}
 function IPS_GetKernelVersion() {return $GLOBALS['kernelVersion']??'9.0';}
 require_once dirname(__DIR__).'/Center/module.php';

@@ -23,6 +23,10 @@ jobs:
         run: php -n tests/persistent-control.php
       - name: Check absence, startup and history
         run: php -n tests/absence-startup.php
+      - name: Check presence profile transitions
+        run: php -n tests/presence-profile.php
+      - name: Check individual device profile list
+        run: php -n tests/device-profile-list.php
   release:
     needs: validate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -30,7 +34,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Publish checked version 1.10.1
+      - name: Publish checked version 1.10.2
         uses: actions/github-script@v7
         with:
           script: |
@@ -40,7 +44,7 @@ jobs:
             if (head.data.commit.sha !== sha) throw new Error('Main changed; release skipped.');
             const file = await github.rest.repos.getContent({owner, repo, path: 'library.json', ref: sha});
             const version = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8')).version;
-            if (version !== '1.10.1') return;
+            if (version !== '1.10.2') return;
             const tag = `v${version}`;
             try {
               await github.rest.repos.getReleaseByTag({owner, repo, tag});
@@ -48,4 +52,4 @@ jobs:
             } catch (error) { if (error.status !== 404) throw error; }
             await github.rest.repos.createRelease({owner, repo, tag_name: tag, target_commitish: sha,
               name: `Heizungszentrale ${version}`, draft: false, prerelease: false,
-              body: 'Die Regelung bleibt bei Gerätefehlern aktiv. Andere Räume werden weiter geregelt; betroffene Geräte werden erneut geprüft. Persönliche Pausen bleiben nach Neustarts erhalten. Lokal mit simulierten Symcon-Daten geprüft; kein Live-Test.'});
+              body: 'Winter bei Anwesenheit: Geräteprofil 2; Abwesenheit: Profil 3. Eine extern geänderte, deaktivierte zentrale Statusanzeige blockiert die Rückkehr nicht mehr. Aufklappbare Liste aller Heizkörper mit Ist-/Erwartungsprofil, Rückmeldezeit und Fehlern. Simulierte Tests, kein Live-Test.'});

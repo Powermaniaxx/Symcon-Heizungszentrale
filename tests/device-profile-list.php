@@ -1,0 +1,21 @@
+<?php
+require __DIR__.'/module-safety.php';
+$m->a['Mode']='winter';$m->a['State']='{}';
+$GLOBALS['values'][13]=3;$GLOBALS['values'][33]=2;$GLOBALS['values'][43]=3;
+$GLOBALS['values'][53]=2;$GLOBALS['updated'][53]=time()-1201;
+$GLOBALS['values'][63]=true;$GLOBALS['values'][73]=9;
+$rows=invoke($m,'DeviceProfileRows');
+check(count($rows)===8,'Every device including both group endpoints');
+check($rows[0]['profile']===3&&$rows[0]['expected']===2&&$rows[0]['matches']===false,'Present winter discrepancy');
+check($rows[2]['id']===3&&$rows[2]['profile']===2&&$rows[3]['id']===4&&$rows[3]['profile']===3,'Do not collapse group endpoints');
+check($rows[1]['profile']===null&&$rows[1]['matches']===null,'Missing feedback is unknown');
+check(!$rows[4]['fresh']&&$rows[4]['matches']===null,'Stale feedback must not claim a match');
+check($rows[5]['profile']===null&&$rows[6]['profile']===null,'Invalid profile values rejected');
+$m->a['State']=json_encode(['deviceProfiles'=>[1=>['profile'=>2,'at'=>time()]],'controlErrors'=>[2=>'Device unavailable']]);
+$GLOBALS['updated'][13]=time()-30;
+$rows=invoke($m,'DeviceProfileRows');
+check($rows[0]['profile']===2&&$rows[0]['source']==='CCU'&&$rows[0]['matches'],'Latest confirmed CCU read takes precedence');
+check($rows[1]['error']==='Device unavailable','Expose last room error');
+$m->p['PresenceVariable']=999;$GLOBALS['values'][999]=false;
+$rows=invoke($m,'DeviceProfileRows');check($rows[0]['expected']===3,'Absence requests profile 3');
+echo "OK: all eight device profiles, grouped endpoints, requested profile, stale/missing/invalid values and errors.\n";

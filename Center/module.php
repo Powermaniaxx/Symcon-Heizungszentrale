@@ -70,10 +70,15 @@ class SVHeatingCenter extends IPSModuleStrict
         $decision=$this->Decision();$state=$this->State();
         $active=$this->ReadAttributeBoolean('Active');$testing=$this->ReadAttributeBoolean('TestMode');
         $season=$active&&!$testing?($state['currentSeason']??$decision['season']):$decision['season'];
-        return json_encode(['version'=>'1.10.1','status'=>$this->ReadAttributeString('Status'),
+        return json_encode(['version'=>'1.10.2','status'=>$this->ReadAttributeString('Status'),
             'control'=>['mode'=>$this->ReadAttributeString('Mode'),'active'=>$active,'testMode'=>$testing,
                 'season'=>$season,'seasonLabel'=>self::SEASONS[$season],
                 'manualSeason'=>$this->ReadAttributeString('LastManualMode'),'reason'=>$decision['reason']],
+            'profileDecision'=>['season'=>$decision['season'],'requestedDeviceProfile'=>$decision['season']==='away'?3:2,
+                'presenceVariable'=>$this->ReadPropertyInteger('PresenceVariable'),
+                'presenceValue'=>IPS_VariableExists($this->ReadPropertyInteger('PresenceVariable'))?GetValue($this->ReadPropertyInteger('PresenceVariable')):null,
+                'centralProfile'=>$this->Num($this->ReadPropertyInteger('CentralProfileVariable')),
+                'roomErrors'=>$state['controlErrors']??[]],
             'learning'=>$state['learning']??[], 'seasonGate'=>$state['seasonGate']??[],
             'lastActionReply'=>json_decode($this->ReadAttributeString('LastActionReply'),true),
             'preparation'=>$this->View()['seasonPreparation']],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
@@ -696,10 +701,16 @@ class SVHeatingCenter extends IPSModuleStrict
         $this->UpdateSeasonGate();
         // Keep the running choice across failed or interrupted device operations.
         $decision=$this->Decision(); $season=$decision['season']; $slot=$season==='away'?3:2;
-        // Externe Änderungen des bisherigen Zentralprofils nicht übersteuern.
+        // A migrated central variable is a status mirror, not a second controller.
+        // External status writes must not permanently block presence-driven profiles.
         $state=$this->State();
         if (isset($state['managedProfile'])&&IPS_VariableExists($this->ReadPropertyInteger('CentralProfileVariable'))&&(int)GetValue($this->ReadPropertyInteger('CentralProfileVariable'))!==$state['managedProfile']) {
-            throw new Exception('Das bisherige zentrale Heizungsprofil wurde extern verändert. Regelung bleibt aktiv; Konflikt vor weiteren Gerätebefehlen klären.');
+            $central=IPS_GetVariable($this->ReadPropertyInteger('CentralProfileVariable'));
+            if (($central['VariableCustomAction']??0)!==1) {
+                throw new Exception('Das zentrale Heizungsprofil wurde extern verändert und besitzt eine aktive Bedienaktion. Konflikt vor weiteren Gerätebefehlen klären.');
+            }
+            // Custom action 1 means explicitly disabled by our migration. Control
+            // below restores the requested device slot, then updates this mirror.
         }
         $templates=$this->Templates();
         $roomErrors=[];
@@ -725,9 +736,9 @@ class SVHeatingCenter extends IPSModuleStrict
                 }
                 $state['modeInitialized'][$room]=true; $this->StoreState($state);
             }
-            if ((int)hpRpc('getValue',[$address,'ACTIVE_PROFILE'])!==$slot) {
+            if ($this->ReadDeviceProfile($room,$address)!==$slot) {
                 hpRpc('setValue',[$address,'ACTIVE_PROFILE',$slot]);
-                if ((int)hpRpc('getValue',[$address,'ACTIVE_PROFILE'])!==$slot) throw new Exception('Aktives Geräteprofil wurde nicht bestätigt.');
+                if ($this->ReadDeviceProfile($room,$address)!==$slot) throw new Exception('Aktives Geräteprofil wurde nicht bestätigt.');
                 $changed=true;
             }
             $this->RecordControlHistory($room,$season,$runtime,$changed);
@@ -748,6 +759,37 @@ class SVHeatingCenter extends IPSModuleStrict
         $state['managedProfile']=$legacy; $this->StoreState($state);
         $this->WriteAttributeString('Status',self::SEASONS[$season].' · '.$decision['reason']
             .($roomErrors?' · Regelung aktiv; erneute Prüfung im nächsten Minutentakt: '.implode(' | ',$roomErrors):''));
+    }
+
+    private function ReadDeviceProfile(int $room,string $address): int
+    {
+        $value=hpRpc('getValue',[$address,'ACTIVE_PROFILE']);
+        if ((!is_int($value)&&!is_float($value))||!in_array((float)$value,[1.0,2.0,3.0],true)) throw new Exception('Ungültige Geräteprofil-Rückmeldung.');
+        $state=$this->State();$state['deviceProfiles'][$room]=['profile'=>(int)$value,'at'=>time()];$this->StoreState($state);
+        return (int)$value;
+    }
+
+    private function DeviceProfileRows(): array
+    {
+        $state=$this->State();$rows=[];$now=time();$expected=$this->Decision()['season']==='away'?3:2;
+        foreach($this->Zones() as $room=>$zone) {
+            $value=null;$at=0;$source='Symcon';
+            if (IPS_VariableExists($zone[4])) {
+                $raw=GetValue($zone[4]);
+                if ((is_int($raw)||is_float($raw))&&in_array((float)$raw,[1.0,2.0,3.0],true)) {
+                    $value=(int)$raw;$at=(int)(IPS_GetVariable($zone[4])['VariableUpdated']??0);
+                }
+            }
+            $confirmed=$state['deviceProfiles'][$room]??null;
+            if ($confirmed&&(($confirmed['at']??0)>=$at||$at>$now)&&($confirmed['at']??0)<=$now) {
+                $value=$confirmed['profile'];$at=$confirmed['at'];$source='CCU';
+            }
+            $fresh=$value!==null&&$at>0&&$at<=$now&&$now-$at<=1200;
+            $rows[]=['id'=>$room,'name'=>$zone[0],'profile'=>$value,'at'=>$at,'source'=>$source,
+                'fresh'=>$fresh,'expected'=>$expected,'matches'=>$fresh?$value===$expected:null,
+                'error'=>$state['controlErrors'][$room]??''];
+        }
+        return $rows;
     }
 
     private function Simulate(?int $onlyRoom=null,?string $chosenSeason=null): void
@@ -904,7 +946,7 @@ class SVHeatingCenter extends IPSModuleStrict
         $job=$state['seasonPreparation']??null;$preparation=null;
         if($job) $preparation=['id'=>$job['id'],'status'=>$job['status'],'completed'=>array_map('intval',array_keys($job['sources'])),
             'total'=>7,'started'=>$job['started'],'error'=>$job['error']??''];
-        return ['rooms'=>$rooms,'seasons'=>self::SEASONS,'active'=>$this->ReadAttributeBoolean('Active'),
+        return ['deviceProfiles'=>$this->DeviceProfileRows(),'rooms'=>$rooms,'seasons'=>self::SEASONS,'active'=>$this->ReadAttributeBoolean('Active'),
             'seasonPreparation'=>$preparation,'reductionHistory'=>array_reverse($state['reductionHistory']??[]),
             'lastActionReply'=>json_decode($this->ReadAttributeString('LastActionReply'),true,64,JSON_THROW_ON_ERROR),
             'clock'=>['day'=>(int)$now->format('N')-1,'minute'=>(int)$now->format('G')*60+(int)$now->format('i'),'date'=>$now->format('d.m.Y')],

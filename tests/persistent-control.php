@@ -3,7 +3,7 @@
 // No HTTP calls or actual heating devices are used.
 $source=file_get_contents(dirname(__DIR__).'/Center/module.php');
 $methods='';
-foreach (['Control','Transfer','Refresh','Fail'] as $name) {
+foreach (['Control','Transfer','Refresh','Fail','ReadDeviceProfile'] as $name) {
     if (!preg_match('/    (?:private|public) function '.$name.'\([^\n]*\n    \{.*?(?=\n    (?:private|public) function )/s',$source,$match)) throw new Exception('Method missing: '.$name);
     $methods.=str_replace('private function '.$name,'public function '.$name,$match[0]);
 }
@@ -18,7 +18,7 @@ $writes=[];$failReadback=true;$afterWrite=[];
 function hpRpc($method,$args) {
     global $devices,$writes,$failReadback,$afterWrite,$m;
     check($m->active,'Device operations must never transiently disable control');
-    $room=$args[0];
+    $room=(int)$args[0];
     if ($method==='getParamsetDescription') return [];
     if ($method==='getParamset') {
         if ($room===1&&$failReadback&&!empty($afterWrite[1])) throw new Exception('readback timeout');
